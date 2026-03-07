@@ -1,15 +1,58 @@
 import asyncio
 import io
+import urllib.request
 from PIL import Image, ImageDraw, ImageFont
 
 W, H = 1000, 520
 
-FONT_BOLD = "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"
-FONT_REG  = "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"
+def _download_font():
+    """Download font if not available"""
+    import os, tempfile
+    
+    # Try system fonts first
+    system_fonts = [
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+        "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf",
+        "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
+    ]
+    for fp in system_fonts:
+        if os.path.exists(fp):
+            return fp, fp
+    
+    # Download from Google Fonts
+    bold_path = "/tmp/font_bold.ttf"
+    reg_path = "/tmp/font_reg.ttf"
+    
+    if not os.path.exists(bold_path):
+        urllib.request.urlretrieve(
+            "https://github.com/google/fonts/raw/main/apache/roboto/Roboto-Bold.ttf",
+            bold_path
+        )
+    if not os.path.exists(reg_path):
+        urllib.request.urlretrieve(
+            "https://github.com/google/fonts/raw/main/apache/roboto/Roboto-Regular.ttf",
+            reg_path
+        )
+    return bold_path, reg_path
+
+try:
+    _BOLD_PATH, _REG_PATH = _download_font()
+except:
+    _BOLD_PATH, _REG_PATH = None, None
 
 def f(size, bold=False):
+    path = _BOLD_PATH if bold else _REG_PATH
+    if path:
+        try:
+            return ImageFont.truetype(path, size)
+        except:
+            pass
+    # Fallback — scale default font
     try:
-        return ImageFont.truetype(FONT_BOLD if bold else FONT_REG, size)
+        from PIL import ImageFont
+        font = ImageFont.load_default(size=size)
+        return font
     except:
         return ImageFont.load_default()
 
@@ -25,7 +68,6 @@ def _draw_candles_3d(draw, profit):
     wicks_top = [25, 20, 30, 15, 18]
     wicks_bot = [10, 12,  8, 10, 14]
 
-    # Blue area fill
     area_pts = [(base_x - 40, base_y)]
     for i, h in enumerate(heights):
         cx = base_x + i * (cw + gap)
@@ -33,18 +75,15 @@ def _draw_candles_3d(draw, profit):
     area_pts.append((base_x + len(heights) * (cw + gap) + 20, base_y))
     draw.polygon(area_pts, fill=(10, 35, 110))
 
-    # White curve
     pts = area_pts[1:-1]
     for i in range(len(pts) - 1):
         draw.line([pts[i], pts[i+1]], fill=(255, 255, 255), width=3)
 
-    # Blue dot
     last_cx = base_x + (len(heights)-1) * (cw + gap) + cw // 2
     last_top = base_y - heights[-1]
     draw.ellipse([last_cx-8, last_top-8, last_cx+8, last_top+8], fill=(60, 120, 255))
     draw.ellipse([last_cx-4, last_top-4, last_cx+4, last_top+4], fill=(180, 210, 255))
 
-    # 3D candles
     for i, h in enumerate(heights):
         cx = base_x + i * (cw + gap)
         top_y = base_y - h
@@ -58,23 +97,15 @@ def _draw_candles_3d(draw, profit):
         wick_x = cx + cw // 2
         draw.line([(wick_x, top_y - wicks_top[i]), (wick_x, top_y)], fill=wick_color, width=3)
         draw.line([(wick_x, bot_y), (wick_x, bot_y + wicks_bot[i])], fill=wick_color, width=3)
-
         draw.rectangle([cx, top_y, cx + cw, bot_y], fill=front_face)
-
         draw.polygon([
-            (cx, top_y),
-            (cx + depth, top_y - depth),
-            (cx + cw + depth, top_y - depth),
-            (cx + cw, top_y),
+            (cx, top_y), (cx + depth, top_y - depth),
+            (cx + cw + depth, top_y - depth), (cx + cw, top_y),
         ], fill=top_face)
-
         draw.polygon([
-            (cx + cw, top_y),
-            (cx + cw + depth, top_y - depth),
-            (cx + cw + depth, bot_y - depth),
-            (cx + cw, bot_y),
+            (cx + cw, top_y), (cx + cw + depth, top_y - depth),
+            (cx + cw + depth, bot_y - depth), (cx + cw, bot_y),
         ], fill=right_face)
-
         draw.line([(cx, top_y), (cx + cw, top_y)], fill=(220, 225, 235), width=2)
 
 
