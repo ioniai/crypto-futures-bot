@@ -169,4 +169,4 @@ async def generate_pnl_image(coin, direction, leverage, entry_price, close_price
 async def generate_position_pnl_image(coin, direction, leverage, entry_price, current_price, pnl, pnl_pct, margin):
     return await asyncio.get_event_loop().run_in_executor(
         None, _generate_card, coin, direction, leverage, entry_price, current_price, pnl, pnl_pct, margin, True
-    )
+    ) 
