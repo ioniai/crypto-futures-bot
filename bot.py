@@ -29,4 +29,4 @@ async def main():
     await dp.start_polling(bot, allowed_updates=["message", "callback_query"])
 
 if name == "main":
-    asyncio.run(main())
+    asyncio.run(main()) 
