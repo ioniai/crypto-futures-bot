@@ -15,6 +15,7 @@ from keyboards import (main_menu_kb, coins_kb, direction_kb, leverage_kb,
                        confirm_close_kb, admin_kb)
 from pnl_image import generate_pnl_image, generate_position_pnl_image
 from price_updater import calc_pnl, calc_pnl_pct
+from chart import generate_chart, TIMEFRAMES, BINANCE_SYMBOLS, fetch_candles_coinbase, fetch_candles_binance
 
 logger = logging.getLogger(__name__)
 router = Router()
@@ -56,6 +57,37 @@ def pos_detail_kb(pos_id):
         ],
         [InlineKeyboardButton(text="◀️ Назад", callback_data="positions")]
     ])
+
+def chart_tf_kb(coin: str, current_tf: str):
+    tfs = [
+        ("1м", "1m"), ("15м", "15m"), ("30м", "30m"),
+        ("1ч", "1h"), ("4ч", "4h"), ("12ч", "12h"),
+        ("1д", "1d"), ("1н", "1w"), ("1мес", "1M"),
+    ]
+    rows = []
+    row = []
+    for label, tf in tfs:
+        text = f"✅ {label}" if tf == current_tf else label
+        row.append(InlineKeyboardButton(text=text, callback_data=f"chart:{coin}:{tf}"))
+        if len(row) == 3:
+            rows.append(row)
+            row = []
+    if row:
+        rows.append(row)
+
+    coins = list(BINANCE_SYMBOLS.keys())
+    coin_row = []
+    for c in coins:
+        text = f"✅ {c}" if c == coin else c
+        coin_row.append(InlineKeyboardButton(text=text, callback_data=f"chart:{c}:{current_tf}"))
+        if len(coin_row) == 4:
+            rows.append(coin_row)
+            coin_row = []
+    if coin_row:
+        rows.append(coin_row)
+
+    rows.append([InlineKeyboardButton(text="◀️ Назад", callback_data="main_menu")])
+    return InlineKeyboardMarkup(inline_keyboard=rows)
 
 @router.message(CommandStart())
 async def cmd_start(message: Message, state: FSMContext):
@@ -576,7 +608,8 @@ async def cb_help(call: CallbackQuery):
         "💡 <b>Команды:</b>\n"
         "/start — главное меню\n"
         "/menu — главное меню\n"
-        "/stats — статистика чата"
+        "/stats — статистика чата\n"
+        "/fc BTC 1h — график свечей"
     )
     await call.message.edit_text(text, parse_mode="HTML", reply_markup=back_to_main_kb())
 
@@ -590,7 +623,8 @@ async def cmd_stats(message: Message):
         wr = ((global_stats['total_wins'] or 0) / total * 100) if total > 0 else 0
         text += (
             f"👥 Участников: <b>{global_stats['total_users']}</b>\n"
-f"✅ Винрейт: <b>{wr:.1f}%</b>\n"
+            f"📊 Сделок закрыто: <b>{global_stats['total_trades'] or 0}</b>\n"
+            f"✅ Винрейт: <b>{wr:.1f}%</b>\n"
             f"💰 Суммарный PnL: <b>{'+'if (global_stats['total_pnl_sum'] or 0)>=0 else ''}${(global_stats['total_pnl_sum'] or 0):.2f}</b>\n\n"
         )
     text += "🎖 <b>Топ-10 трейдеров:</b>\n\n"
@@ -635,37 +669,53 @@ async def cmd_fc(message: Message):
         return
 
     msg = await message.answer("⏳ Загружаю график...")
-    img = await generate_chart(coin, tf)
 
-    if not img:
-        await msg.edit_text("❌ Не удалось загрузить данные. Попробуй позже.")
-        return
+    try:
+        cb = await fetch_candles_coinbase(coin, tf)
+        bn = await fetch_candles_binance(coin, tf)
 
-    await msg.delete()
-    await message.answer_photo(
-        photo=BufferedInputFile(img, filename="chart.png"),
-        caption=f"📊 <b>{coin}/USDT</b> — {TIMEFRAMES[tf]['label']}",
-        parse_mode="HTML",
-        reply_markup=chart_tf_kb(coin, tf)
-    )
+        if not cb and not bn:
+            await msg.edit_text(
+                f"❌ Оба API недоступны!\n"
+                f"Coinbase: 0 свечей\n"
+                f"Binance: 0 свечей",
+                parse_mode="HTML"
+            )
+            return
+
+        img = await generate_chart(coin, tf)
+        if not img:
+            await msg.edit_text("❌ Не удалось построить график.")
+            return
+
+        await msg.delete()
+        await message.answer_photo(
+            photo=BufferedInputFile(img, filename="chart.png"),
+            caption=f"📊 <b>{coin}/USDT</b> — {TIMEFRAMES[tf]['label']}",
+            parse_mode="HTML",
+            reply_markup=chart_tf_kb(coin, tf)
+        )
+    except Exception as e:
+        await msg.edit_text(f"❌ Ошибка: <code>{e}</code>", parse_mode="HTML")
 
 @router.callback_query(F.data.startswith("chart:"))
 async def cb_chart(call: CallbackQuery):
     _, coin, tf = call.data.split(":")
     await call.answer("⏳ Загружаю...")
-
-    img = await generate_chart(coin, tf)
-    if not img:
-        await call.answer("❌ Ошибка загрузки данных", show_alert=True)
-        return
-
-    await call.message.delete()
-    await call.message.answer_photo(
-        photo=BufferedInputFile(img, filename="chart.png"),
-        caption=f"📊 <b>{coin}/USDT</b> — {TIMEFRAMES[tf]['label']}",
-        parse_mode="HTML",
-        reply_markup=chart_tf_kb(coin, tf)
-    )
+    try:
+        img = await generate_chart(coin, tf)
+        if not img:
+            await call.answer("❌ Ошибка загрузки данных", show_alert=True)
+            return
+        await call.message.delete()
+        await call.message.answer_photo(
+            photo=BufferedInputFile(img, filename="chart.png"),
+            caption=f"📊 <b>{coin}/USDT</b> — {TIMEFRAMES[tf]['label']}",
+            parse_mode="HTML",
+            reply_markup=chart_tf_kb(coin, tf)
+        )
+    except Exception as e:
+        await call.answer(f"❌ Ошибка: {e}", show_alert=True)
 
 @router.message(Command("admin"))
 async def cmd_admin(message: Message):
