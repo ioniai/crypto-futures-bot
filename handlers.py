@@ -45,6 +45,18 @@ def calc_liquidation_price(direction, entry_price, leverage):
     else:
         return entry_price * (1 + 0.95 / leverage)
 
+def pos_detail_kb(pos_id):
+    return InlineKeyboardMarkup(inline_keyboard=[
+        [
+            InlineKeyboardButton(text="📊 PnL карточка", callback_data=f"pnl:{pos_id}"),
+            InlineKeyboardButton(text="🚪 Закрыть", callback_data=f"close_pos:{pos_id}"),
+        ],
+        [
+            InlineKeyboardButton(text="🔄 Обновить", callback_data=f"pos_detail:{pos_id}"),
+        ],
+        [InlineKeyboardButton(text="◀️ Назад", callback_data="positions")]
+    ])
+
 @router.message(CommandStart())
 async def cmd_start(message: Message, state: FSMContext):
     await state.clear()
@@ -224,7 +236,7 @@ async def process_sl(message: Message, state: FSMContext):
     coin = data["coin"]
     direction = data["direction"]
     leverage = data["leverage"]
-    entry_price = get_price(coin)  # ✅ Актуальная цена в момент открытия
+    entry_price = get_price(coin)
     amount = data["amount"]
     take_profit = data.get("take_profit", 0)
     chat_id = data.get("chat_id", message.chat.id)
@@ -241,8 +253,8 @@ async def process_sl(message: Message, state: FSMContext):
         direction=direction,
         leverage=leverage,
         entry_price=entry_price,
-        amount=amount * leverage,  # размер позиции
-        margin=amount,             # маржа
+        amount=amount * leverage,
+        margin=amount,
         take_profit=take_profit,
         stop_loss=sl,
         liquidation_price=liq_price
@@ -267,7 +279,7 @@ async def process_sl(message: Message, state: FSMContext):
         f"━━━━━━━━━━━━━━━━\n"
         f"💳 Баланс: <b>${user['balance'] - amount:.2f}</b>"
     )
-    await message.answer(text, parse_mode="HTML", reply_markup=position_actions_kb(pos_id))
+    await message.answer(text, parse_mode="HTML", reply_markup=pos_detail_kb(pos_id))
 
 @router.callback_query(F.data == "positions")
 async def cb_positions(call: CallbackQuery):
@@ -338,7 +350,8 @@ async def cb_pos_detail(call: CallbackQuery):
         f"📊 Размер: <b>${pos['amount']:.2f}</b>\n"
         f"{emoji_pnl} PnL: <b>{pnl_str} ({pnl_pct_str})</b>"
     )
-    await call.message.edit_text(text, parse_mode="HTML", reply_markup=position_actions_kb(pos_id))
+    await call.answer("🔄 Обновлено!")
+    await call.message.edit_text(text, parse_mode="HTML", reply_markup=pos_detail_kb(pos_id))
 
 @router.callback_query(F.data.startswith("pnl:"))
 async def cb_pnl(call: CallbackQuery):
@@ -369,7 +382,7 @@ async def cb_pnl(call: CallbackQuery):
         await call.message.answer_photo(
             photo=BufferedInputFile(img_bytes, filename="pnl.png"),
             caption=caption, parse_mode="HTML",
-            reply_markup=position_actions_kb(pos_id)
+            reply_markup=pos_detail_kb(pos_id)
         )
     except Exception as e:
         logger.error(f"PnL image error: {e}")
@@ -528,8 +541,18 @@ async def cb_stats(call: CallbackQuery):
         medal = ["🥇", "🥈", "🥉"][i-1] if i <= 3 else f"{i}."
         name = user["first_name"] or user["username"] or "Аноним"
         pnl = user["total_pnl"] or 0
+        balance = user["balance"] or 0
+        trades = user["total_trades"] or 0
+        wins = user["winning_trades"] or 0
+        losses = user["losing_trades"] or 0
         pnl_str = f"+${pnl:.2f}" if pnl >= 0 else f"-${abs(pnl):.2f}"
-        text += f"{medal} <b>{name}</b> — {pnl_str}\n"
+        pnl_emoji = "🟢" if pnl >= 0 else "🔴"
+        text += (
+            f"{medal} <b>{name}</b>\n"
+            f"   💰 Баланс: <b>${balance:.2f}</b>\n"
+            f"   {pnl_emoji} PnL: <b>{pnl_str}</b>\n"
+            f"   📊 Сделок: <b>{trades}</b> (🟢{wins} / 🔴{losses})\n\n"
+        )
     await call.message.edit_text(text, parse_mode="HTML", reply_markup=back_to_main_kb())
 
 @router.callback_query(F.data == "help")
@@ -576,9 +599,18 @@ async def cmd_stats(message: Message):
         medal = ["🥇", "🥈", "🥉"][i-1] if i <= 3 else f"<b>{i}.</b>"
         name = user["first_name"] or user["username"] or "Аноним"
         pnl = user["total_pnl"] or 0
+        balance = user["balance"] or 0
         trades = user["total_trades"] or 0
+        wins = user["winning_trades"] or 0
+        losses = user["losing_trades"] or 0
         pnl_str = f"+${pnl:.2f}" if pnl >= 0 else f"-${abs(pnl):.2f}"
-        text += f"{medal} {name} — {pnl_str} ({trades} сд.)\n"
+        pnl_emoji = "🟢" if pnl >= 0 else "🔴"
+        text += (
+            f"{medal} <b>{name}</b>\n"
+            f"   💰 Баланс: <b>${balance:.2f}</b>\n"
+            f"   {pnl_emoji} PnL: <b>{pnl_str}</b>\n"
+            f"   📊 Сделок: <b>{trades}</b> (🟢{wins} / 🔴{losses})\n\n"
+        )
     await message.answer(text, parse_mode="HTML", reply_markup=back_to_main_kb())
 
 @router.message(Command("admin"))
