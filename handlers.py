@@ -689,4 +689,4 @@ async def admin_amount(message: Message, state: FSMContext):
         f"💵 Сумма: <b>{sign}${amount:.2f}</b>\n"
         f"💰 Новый баланс: <b>${user['balance']:.2f}</b>",
         parse_mode="HTML", reply_markup=admin_kb()
-    ) 
+    )
