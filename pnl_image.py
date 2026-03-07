@@ -1,60 +1,40 @@
 import asyncio
 import io
+import os
 import urllib.request
 from PIL import Image, ImageDraw, ImageFont
 
 W, H = 1000, 520
 
-def _download_font():
-    """Download font if not available"""
-    import os, tempfile
-    
-    # Try system fonts first
-    system_fonts = [
-        "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
-        "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
-        "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf",
-        "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
-    ]
-    for fp in system_fonts:
-        if os.path.exists(fp):
-            return fp, fp
-    
-    # Download from Google Fonts
+def _get_font_paths():
     bold_path = "/tmp/font_bold.ttf"
     reg_path = "/tmp/font_reg.ttf"
     
     if not os.path.exists(bold_path):
         urllib.request.urlretrieve(
-            "https://github.com/google/fonts/raw/main/apache/roboto/Roboto-Bold.ttf",
+            "https://github.com/google/fonts/raw/main/ofl/notosans/NotoSans-Bold.ttf",
             bold_path
         )
     if not os.path.exists(reg_path):
         urllib.request.urlretrieve(
-            "https://github.com/google/fonts/raw/main/apache/roboto/Roboto-Regular.ttf",
+            "https://github.com/google/fonts/raw/main/ofl/notosans/NotoSans-Regular.ttf",
             reg_path
         )
     return bold_path, reg_path
 
 try:
-    _BOLD_PATH, _REG_PATH = _download_font()
+    _BOLD, _REG = _get_font_paths()
 except:
-    _BOLD_PATH, _REG_PATH = None, None
+    _BOLD, _REG = None, None
 
 def f(size, bold=False):
-    path = _BOLD_PATH if bold else _REG_PATH
-    if path:
+    path = _BOLD if bold else _REG
+    if path and os.path.exists(path):
         try:
             return ImageFont.truetype(path, size)
         except:
             pass
-    # Fallback — scale default font
-    try:
-        from PIL import ImageFont
-        font = ImageFont.load_default(size=size)
-        return font
-    except:
-        return ImageFont.load_default()
+    return ImageFont.load_default()
 
 
 def _draw_candles_3d(draw, profit):
@@ -169,4 +149,4 @@ async def generate_pnl_image(coin, direction, leverage, entry_price, close_price
 async def generate_position_pnl_image(coin, direction, leverage, entry_price, current_price, pnl, pnl_pct, margin):
     return await asyncio.get_event_loop().run_in_executor(
         None, _generate_card, coin, direction, leverage, entry_price, current_price, pnl, pnl_pct, margin, True
-    ) 
+    )
