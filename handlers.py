@@ -15,7 +15,7 @@ from keyboards import (main_menu_kb, coins_kb, direction_kb, leverage_kb,
                        confirm_close_kb, admin_kb)
 from pnl_image import generate_pnl_image, generate_position_pnl_image
 from price_updater import calc_pnl, calc_pnl_pct
-from chart import generate_chart, TIMEFRAMES, BINANCE_SYMBOLS, fetch_candles_coinbase, fetch_candles_binance
+from chart import generate_chart, TIMEFRAMES, BINANCE_SYMBOLS
 
 logger = logging.getLogger(__name__)
 router = Router()
@@ -671,23 +671,14 @@ async def cmd_fc(message: Message):
     msg = await message.answer("⏳ Загружаю график...")
 
     try:
-        cb = await fetch_candles_coinbase(coin, tf)
-        bn = await fetch_candles_binance(coin, tf)
-
-        if not cb and not bn:
+        img = await generate_chart(coin, tf)
+        if not img:
             await msg.edit_text(
-                f"❌ Оба API недоступны!\n"
-                f"Coinbase: 0 свечей\n"
-                f"Binance: 0 свечей",
+                f"❌ Не удалось загрузить данные для <b>{coin}</b>.\n"
+                f"API временно недоступен. Попробуй позже.",
                 parse_mode="HTML"
             )
             return
-
-        img = await generate_chart(coin, tf)
-        if not img:
-            await msg.edit_text("❌ Не удалось построить график.")
-            return
-
         await msg.delete()
         await message.answer_photo(
             photo=BufferedInputFile(img, filename="chart.png"),
