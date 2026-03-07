@@ -108,4 +108,4 @@ async def generate_pnl_image(coin, direction, leverage, entry_price,
 async def generate_position_pnl_image(coin, direction, leverage, entry_price,
                                        current_price, pnl, pnl_pct, margin):
     return await generate_pnl_image(coin, direction, leverage, entry_price,
-                                     current_price, pnl, pnl_pct, margin)
+                                     current_price, pnl, pnl_pct, margin) 
