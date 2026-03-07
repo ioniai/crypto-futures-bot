@@ -22,11 +22,18 @@ async def price_updater_task(bot: Bot):
         await asyncio.sleep(PRICE_UPDATE_INTERVAL)
 
 def calc_pnl(direction, entry_price, current_price, amount, leverage):
+    """amount = маржа × плечо (размер позиции)"""
     if direction == "LONG":
         pnl_pct = (current_price - entry_price) / entry_price
     else:
         pnl_pct = (entry_price - current_price) / entry_price
-    return pnl_pct * amount * leverage
+    return pnl_pct * amount
+
+def calc_pnl_pct(pnl, margin):
+    """Процент прибыли/убытка относительно маржи"""
+    if margin <= 0:
+        return 0
+    return (pnl / margin) * 100
 
 def calc_margin_loss_pct(direction, entry_price, current_price, leverage):
     if direction == "LONG":
@@ -99,16 +106,17 @@ async def execute_close(bot, pos_id, user_id, chat_id, coin, direction,
         new_balance = max(0, user["balance"] + margin + pnl)
         await update_user_balance(user_id, new_balance)
         await update_user_stats(user_id, pnl, pnl > 0)
+    else:
+        new_balance = 0
 
     from config import COINS
     emoji = COINS.get(coin, {}).get("emoji", "🪙")
-    pnl_pct = (pnl / margin) * 100
+    pnl_pct = calc_pnl_pct(pnl, margin)
     pnl_str = f"+${pnl:.2f}" if pnl >= 0 else f"-${abs(pnl):.2f}"
-    pnl_pct_str = f"+{pnl_pct:.1f}%" if pnl_pct >= 0 else f"{pnl_pct:.1f}%"
+    pnl_pct_str = f"+{pnl_pct:.2f}%" if pnl_pct >= 0 else f"{pnl_pct:.2f}%"
     color_emoji = "🟢" if pnl >= 0 else "🔴"
     dir_emoji = "📈" if direction == "LONG" else "📉"
     header = "🎯 <b>ТЕЙК ПРОФИТ ДОСТИГНУТ!</b>" if reason == "take_profit" else "🛑 <b>СТОП ЛОСС СРАБОТАЛ</b>"
-    new_balance = max(0, user["balance"]) if user else 0
 
     text = (
         f"{header}\n\n"
@@ -183,4 +191,4 @@ async def send_liquidation_warning(bot, pos_id, user_id, chat_id, coin,
     try:
         await bot.send_message(chat_id, text, parse_mode="HTML", reply_markup=kb)
     except Exception as e:
-        logger.error(f"Warning notification error: {e}") 
+        logger.error(f"Warning notification error: {e}")
