@@ -1,6 +1,8 @@
 import asyncio
 import io
 import os
+import math
+import random
 import urllib.request
 from PIL import Image, ImageDraw, ImageFont
 import aiohttp
@@ -81,40 +83,62 @@ def f(size, bold=False):
     return ImageFont.load_default()
 
 
-async def fetch_candles(coin: str, timeframe: str) -> list:
-    """Fetch from CoinGecko OHLC"""
+async def fetch_candles_binance(coin: str, timeframe: str) -> list:
+    symbol = BINANCE_SYMBOLS.get(coin.upper())
+    if not symbol:
+        return []
+    tf_map = {
+        "1m": "1m", "15m": "15m", "30m": "30m",
+        "1h": "1h", "4h": "4h", "12h": "12h",
+        "1d": "1d", "1w": "1w", "1M": "1M",
+    }
+    interval = tf_map.get(timeframe, "1h")
+    limit = TIMEFRAMES.get(timeframe, {}).get("limit", 60)
+    url = f"https://api.binance.com/api/v3/klines?symbol={symbol}&interval={interval}&limit={limit}"
+    try:
+        async with aiohttp.ClientSession() as session:
+            async with session.get(url, timeout=aiohttp.ClientTimeout(total=10)) as resp:
+                data = await resp.json()
+                if not isinstance(data, list) or len(data) == 0:
+                    return []
+                return [{"open": float(c[1]), "high": float(c[2]),
+                         "low": float(c[3]), "close": float(c[4]), "vol": float(c[5])}
+                        for c in data]
+    except:
+        return []
+
+
+async def fetch_candles_coingecko(coin: str, timeframe: str) -> list:
     cg_id = COINGECKO_IDS.get(coin.upper())
     if not cg_id:
         return []
-
     days = TIMEFRAMES.get(timeframe, {}).get("cg_days", 1)
     url = f"https://api.coingecko.com/api/v3/coins/{cg_id}/ohlc?vs_currency=usd&days={days}"
-
     try:
         async with aiohttp.ClientSession() as session:
             async with session.get(url, timeout=aiohttp.ClientTimeout(total=15)) as resp:
                 data = await resp.json()
-                if not isinstance(data, list):
+                if not isinstance(data, list) or len(data) == 0:
                     return []
                 limit = TIMEFRAMES.get(timeframe, {}).get("limit", 60)
-                candles = []
-                for c in data[-limit:]:
-                    candles.append({
-                        "open":  float(c[1]),
-                        "high":  float(c[2]),
-                        "low":   float(c[3]),
-                        "close": float(c[4]),
-                        "vol":   0.0,
-                    })
-                return candles
-    except Exception as e:
+                return [{"open": float(c[1]), "high": float(c[2]),
+                         "low": float(c[3]), "close": float(c[4]), "vol": 0.0}
+                        for c in data[-limit:]]
+    except:
         return []
 
 
-def _draw_chart(coin: str, timeframe: str, candles: list) -> bytes:
-    if not candles:
-        return b""
+async def fetch_candles(coin: str, timeframe: str) -> list:
+    # Try Binance first
+    candles = await fetch_candles_binance(coin, timeframe)
+    if candles:
+        return candles
+    # Fallback CoinGecko
+    candles = await fetch_candles_coingecko(coin, timeframe)
+    return candles
 
+
+def _draw_chart(coin: str, timeframe: str, candles: list) -> bytes:
     img = Image.new("RGB", (W, H), (18, 22, 30))
     draw = ImageDraw.Draw(img)
 
@@ -151,17 +175,13 @@ def _draw_chart(coin: str, timeframe: str, candles: list) -> bytes:
     for i, c in enumerate(candles):
         x = CANDLE_AREA_X + int(i * CANDLE_AREA_W / n)
         cx = x + cw // 2
-
         o_y = price_to_y(c["open"])
         h_y = price_to_y(c["high"])
         l_y = price_to_y(c["low"])
         c_y = price_to_y(c["close"])
-
         is_bull = c["close"] >= c["open"]
-        color    = (32, 178, 130) if is_bull else (220, 80, 80)
-
+        color = (32, 178, 130) if is_bull else (220, 80, 80)
         draw.line([(cx, h_y), (cx, l_y)], fill=color, width=1)
-
         top_y = min(o_y, c_y)
         bot_y = max(o_y, c_y)
         if bot_y - top_y < 1:
@@ -173,7 +193,6 @@ def _draw_chart(coin: str, timeframe: str, candles: list) -> bytes:
     cur_y = price_to_y(last_price)
     draw.line([(CANDLE_AREA_X, cur_y), (CANDLE_AREA_X + CANDLE_AREA_W, cur_y)],
               fill=(0, 210, 180), width=1)
-
     price_label = f"{last_price:,.2f}"
     label_w = int(draw.textlength(price_label, font=f(16, bold=True))) + 12
     draw.rectangle([CANDLE_AREA_X + CANDLE_AREA_W, cur_y - 10,
