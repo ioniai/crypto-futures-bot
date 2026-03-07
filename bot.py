@@ -1,32 +1,33 @@
 import asyncio
 import logging
-import os
 from aiogram import Bot, Dispatcher
 from aiogram.fsm.storage.memory import MemoryStorage
 
 from config import BOT_TOKEN
+from database import init_db
 from handlers import router
 from price_updater import price_updater_task
-from database import init_db
 
 logging.basicConfig(
     level=logging.INFO,
     format="%(asctime)s - %(name)s - %(levelname)s - %(message)s"
 )
-logger = logging.getLogger(name)
+logger = logging.getLogger(__name__)
 
 async def main():
+    logger.info("Starting bot...")
     await init_db()
-    
+    logger.info("Database initialized")
+
     bot = Bot(token=BOT_TOKEN)
-    storage = MemoryStorage()
-    dp = Dispatcher(storage=storage)
+    dp = Dispatcher(storage=MemoryStorage())
     dp.include_router(router)
-    
+
     asyncio.create_task(price_updater_task(bot))
-    
-    logger.info("🚀 Futures Bot started!")
+    logger.info("Price updater started")
+
+    logger.info("Bot is polling...")
     await dp.start_polling(bot, allowed_updates=["message", "callback_query"])
 
-if name == "main":
-    asyncio.run(main()) 
+if __name__ == "__main__":
+    asyncio.run(main())
