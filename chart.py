@@ -1,9 +1,9 @@
 import asyncio
 import io
-import aiohttp
-from PIL import Image, ImageDraw, ImageFont
 import os
 import urllib.request
+from PIL import Image, ImageDraw, ImageFont
+import aiohttp
 
 W, H = 1000, 600
 CANDLE_AREA_X = 60
@@ -12,15 +12,15 @@ CANDLE_AREA_W = 820
 CANDLE_AREA_H = 440
 
 TIMEFRAMES = {
-    "1m":  {"seconds": 60,      "label": "1м",   "limit": 80},
-    "15m": {"seconds": 900,     "label": "15м",  "limit": 80},
-    "30m": {"seconds": 1800,    "label": "30м",  "limit": 80},
-    "1h":  {"seconds": 3600,    "label": "1ч",   "limit": 80},
-    "4h":  {"seconds": 14400,   "label": "4ч",   "limit": 80},
-    "12h": {"seconds": 43200,   "label": "12ч",  "limit": 60},
-    "1d":  {"seconds": 86400,   "label": "1д",   "limit": 60},
-    "1w":  {"seconds": 604800,  "label": "1н",   "limit": 52},
-    "1M":  {"seconds": 2592000, "label": "1мес", "limit": 24},
+    "1m":  {"label": "1м",   "limit": 80,  "cg_days": 1},
+    "15m": {"label": "15м",  "limit": 80,  "cg_days": 1},
+    "30m": {"label": "30м",  "limit": 80,  "cg_days": 1},
+    "1h":  {"label": "1ч",   "limit": 80,  "cg_days": 1},
+    "4h":  {"label": "4ч",   "limit": 80,  "cg_days": 7},
+    "12h": {"label": "12ч",  "limit": 60,  "cg_days": 14},
+    "1d":  {"label": "1д",   "limit": 60,  "cg_days": 30},
+    "1w":  {"label": "1н",   "limit": 52,  "cg_days": 90},
+    "1M":  {"label": "1мес", "limit": 24,  "cg_days": 365},
 }
 
 COINGECKO_IDS = {
@@ -82,69 +82,32 @@ def f(size, bold=False):
 
 
 async def fetch_candles(coin: str, timeframe: str) -> list:
-    """Fetch OHLCV candles from Binance"""
-    symbol = BINANCE_SYMBOLS.get(coin.upper())
-    if not symbol:
+    """Fetch from CoinGecko OHLC"""
+    cg_id = COINGECKO_IDS.get(coin.upper())
+    if not cg_id:
         return []
 
-    tf_map = {
-        "1m": "1m", "15m": "15m", "30m": "30m",
-        "1h": "1h", "4h": "4h", "12h": "12h",
-        "1d": "1d", "1w": "1w", "1M": "1M",
-    }
-    interval = tf_map.get(timeframe, "1h")
-    limit = TIMEFRAMES.get(timeframe, {}).get("limit", 60)
-
-    url = f"https://api.binance.com/api/v3/klines?symbol={symbol}&interval={interval}&limit={limit}"
+    days = TIMEFRAMES.get(timeframe, {}).get("cg_days", 1)
+    url = f"https://api.coingecko.com/api/v3/coins/{cg_id}/ohlc?vs_currency=usd&days={days}"
 
     try:
         async with aiohttp.ClientSession() as session:
-            async with session.get(url, timeout=aiohttp.ClientTimeout(total=10)) as resp:
+            async with session.get(url, timeout=aiohttp.ClientTimeout(total=15)) as resp:
                 data = await resp.json()
+                if not isinstance(data, list):
+                    return []
+                limit = TIMEFRAMES.get(timeframe, {}).get("limit", 60)
                 candles = []
-                for c in data:
+                for c in data[-limit:]:
                     candles.append({
                         "open":  float(c[1]),
                         "high":  float(c[2]),
                         "low":   float(c[3]),
                         "close": float(c[4]),
-                        "vol":   float(c[5]),
+                        "vol":   0.0,
                     })
                 return candles
     except Exception as e:
-        # Fallback to CoinGecko OHLC
-        return await fetch_candles_coingecko(coin, timeframe)
-
-
-async def fetch_candles_coingecko(coin: str, timeframe: str) -> list:
-    """Fallback: CoinGecko OHLC"""
-    cg_id = COINGECKO_IDS.get(coin.upper())
-    if not cg_id:
-        return []
-
-    days_map = {
-        "1m": 1, "15m": 1, "30m": 1, "1h": 1,
-        "4h": 7, "12h": 14, "1d": 30,
-        "1w": 90, "1M": 365,
-    }
-    days = days_map.get(timeframe, 1)
-    url = f"https://api.coingecko.com/api/v3/coins/{cg_id}/ohlc?vs_currency=usd&days={days}"
-
-    try:
-        async with aiohttp.ClientSession() as session:
-            async with session.get(url, timeout=aiohttp.ClientTimeout(total=10)) as resp:
-                data = await resp.json()
-                candles = []
-                for c in data[-80:]:
-                    candles.append({
-                        "open":  c[1],
-                        "high":  c[2],
-                        "low":   c[3],
-                        "close": c[4],
-                        "vol":   0,
-                    })
-                return candles
-    except:
         return []
 
 
@@ -155,7 +118,7 @@ def _draw_chart(coin: str, timeframe: str, candles: list) -> bytes:
     img = Image.new("RGB", (W, H), (18, 22, 30))
     draw = ImageDraw.Draw(img)
 
-    # Grid background
+    # Grid
     for y in range(CANDLE_AREA_Y, CANDLE_AREA_Y + CANDLE_AREA_H, 55):
         draw.line([(CANDLE_AREA_X, y), (CANDLE_AREA_X + CANDLE_AREA_W, y)],
                   fill=(35, 42, 55), width=1)
@@ -163,42 +126,26 @@ def _draw_chart(coin: str, timeframe: str, candles: list) -> bytes:
         draw.line([(x, CANDLE_AREA_Y), (x, CANDLE_AREA_Y + CANDLE_AREA_H)],
                   fill=(35, 42, 55), width=1)
 
-    # Price range
     highs  = [c["high"]  for c in candles]
     lows   = [c["low"]   for c in candles]
-    vols   = [c["vol"]   for c in candles]
     p_max  = max(highs)
     p_min  = min(lows)
     p_range = p_max - p_min or 1
-    v_max  = max(vols) or 1
 
     def price_to_y(price):
         ratio = (p_max - price) / p_range
         return int(CANDLE_AREA_Y + ratio * CANDLE_AREA_H)
 
-    # Price labels on right
+    # Price labels
     for i in range(6):
         price = p_min + (p_range * i / 5)
         y = price_to_y(price)
         label = f"{price:,.2f}"
         draw.text((CANDLE_AREA_X + CANDLE_AREA_W + 8, y - 8),
                   label, font=f(16), fill=(120, 130, 150))
-        draw.line([(CANDLE_AREA_X, y), (CANDLE_AREA_X + CANDLE_AREA_W, y)],
-                  fill=(30, 38, 52), width=1)
 
-    # Volume bars at bottom
-    vol_h = 60
-    vol_y = CANDLE_AREA_Y + CANDLE_AREA_H + 10
     n = len(candles)
     cw = max(2, CANDLE_AREA_W // n - 2)
-
-    for i, c in enumerate(candles):
-        x = CANDLE_AREA_X + int(i * CANDLE_AREA_W / n)
-        is_bull = c["close"] >= c["open"]
-        vol_color = (30, 100, 60) if is_bull else (100, 30, 30)
-        bar_h = int(vol_h * c["vol"] / v_max) if v_max > 0 else 2
-        draw.rectangle([x, vol_y + vol_h - bar_h, x + cw, vol_y + vol_h],
-                        fill=vol_color)
 
     # Candles
     for i, c in enumerate(candles):
@@ -211,13 +158,10 @@ def _draw_chart(coin: str, timeframe: str, candles: list) -> bytes:
         c_y = price_to_y(c["close"])
 
         is_bull = c["close"] >= c["open"]
-        color     = (32, 178, 130) if is_bull else (220, 80, 80)
-        wick_col  = (32, 178, 130) if is_bull else (220, 80, 80)
+        color    = (32, 178, 130) if is_bull else (220, 80, 80)
 
-        # Wick
-        draw.line([(cx, h_y), (cx, l_y)], fill=wick_col, width=1)
+        draw.line([(cx, h_y), (cx, l_y)], fill=color, width=1)
 
-        # Body
         top_y = min(o_y, c_y)
         bot_y = max(o_y, c_y)
         if bot_y - top_y < 1:
@@ -230,7 +174,6 @@ def _draw_chart(coin: str, timeframe: str, candles: list) -> bytes:
     draw.line([(CANDLE_AREA_X, cur_y), (CANDLE_AREA_X + CANDLE_AREA_W, cur_y)],
               fill=(0, 210, 180), width=1)
 
-    # Current price label
     price_label = f"{last_price:,.2f}"
     label_w = int(draw.textlength(price_label, font=f(16, bold=True))) + 12
     draw.rectangle([CANDLE_AREA_X + CANDLE_AREA_W, cur_y - 10,
