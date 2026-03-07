@@ -7,7 +7,18 @@ logger = logging.getLogger(__name__)
 
 _prices: Dict[str, float] = {}
 
-BINANCE_URL = "https://api.binance.com/api/v3/ticker/price"
+COINGECKO_URL = "https://api.coingecko.com/api/v3/simple/price"
+
+COINGECKO_IDS = {
+    "BTC": "bitcoin",
+    "ETH": "ethereum",
+    "SOL": "solana",
+    "BNB": "binancecoin",
+    "XRP": "ripple",
+    "DOGE": "dogecoin",
+    "ADA": "cardano",
+    "AVAX": "avalanche-2",
+}
 
 MOCK_PRICES = {
     "BTC": 65000.0,
@@ -20,32 +31,25 @@ MOCK_PRICES = {
     "AVAX": 35.0,
 }
 
-async def fetch_prices():
-    from config import COINS
+async def fetch_prices() -> Dict[str, float]:
     try:
+        ids = ",".join(COINGECKO_IDS.values())
+        url = f"{COINGECKO_URL}?ids={ids}&vs_currencies=usd"
         async with aiohttp.ClientSession() as session:
-            tasks = []
-            coins_list = list(COINS.keys())
-            for coin in coins_list:
-                symbol = COINS[coin]["symbol"]
-                tasks.append(fetch_single_price(session, symbol))
-            results = await asyncio.gather(*tasks, return_exceptions=True)
-            prices = {}
-            for coin, result in zip(coins_list, results):
-                if isinstance(result, Exception):
-                    prices[coin] = _prices.get(coin, MOCK_PRICES.get(coin, 1.0))
-                else:
-                    prices[coin] = result
-            return prices
+            async with session.get(url, timeout=aiohttp.ClientTimeout(total=10)) as resp:
+                if resp.status != 200:
+                    raise Exception(f"HTTP {resp.status}")
+                data = await resp.json()
+                prices = {}
+                for coin, gecko_id in COINGECKO_IDS.items():
+                    if gecko_id in data and "usd" in data[gecko_id]:
+                        prices[coin] = float(data[gecko_id]["usd"])
+                    else:
+                        prices[coin] = _prices.get(coin, MOCK_PRICES.get(coin, 1.0))
+                return prices
     except Exception as e:
-        logger.error(f"Price fetch error: {e}")
+        logger.error(f"CoinGecko fetch error: {e}")
         return {k: _prices.get(k, v) for k, v in MOCK_PRICES.items()}
-
-async def fetch_single_price(session, symbol):
-    url = f"{BINANCE_URL}?symbol={symbol}"
-    async with session.get(url, timeout=aiohttp.ClientTimeout(total=5)) as resp:
-        data = await resp.json()
-        return float(data["price"])
 
 async def update_prices():
     global _prices
