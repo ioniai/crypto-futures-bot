@@ -1,111 +1,141 @@
+import asyncio
 import io
 from PIL import Image, ImageDraw, ImageFont
 
-def get_font(size, bold=False):
+W, H = 1000, 520
+
+FONT_BOLD = "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"
+FONT_REG  = "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"
+
+def f(size, bold=False):
     try:
-        if bold:
-            return ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", size)
-        return ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", size)
+        return ImageFont.truetype(FONT_BOLD if bold else FONT_REG, size)
     except:
         return ImageFont.load_default()
 
-async def generate_pnl_image(coin, direction, leverage, entry_price,
-                              close_price, pnl, pnl_pct, margin):
-    W, H = 800, 450
-    img = Image.new("RGB", (W, H), color=(13, 17, 28))
+
+def _draw_candles_3d(draw, profit):
+    base_x = 530
+    base_y = 390
+    cw = 55
+    gap = 22
+    depth = 16
+
+    heights   = [100, 150, 85, 175, 220]
+    wicks_top = [25, 20, 30, 15, 18]
+    wicks_bot = [10, 12,  8, 10, 14]
+
+    # Blue area fill
+    area_pts = [(base_x - 40, base_y)]
+    for i, h in enumerate(heights):
+        cx = base_x + i * (cw + gap)
+        area_pts.append((cx + cw // 2, base_y - h))
+    area_pts.append((base_x + len(heights) * (cw + gap) + 20, base_y))
+    draw.polygon(area_pts, fill=(10, 35, 110))
+
+    # White curve
+    pts = area_pts[1:-1]
+    for i in range(len(pts) - 1):
+        draw.line([pts[i], pts[i+1]], fill=(255, 255, 255), width=3)
+
+    # Blue dot
+    last_cx = base_x + (len(heights)-1) * (cw + gap) + cw // 2
+    last_top = base_y - heights[-1]
+    draw.ellipse([last_cx-8, last_top-8, last_cx+8, last_top+8], fill=(60, 120, 255))
+    draw.ellipse([last_cx-4, last_top-4, last_cx+4, last_top+4], fill=(180, 210, 255))
+
+    # 3D candles
+    for i, h in enumerate(heights):
+        cx = base_x + i * (cw + gap)
+        top_y = base_y - h
+        bot_y = base_y
+
+        top_face   = (200, 205, 215)
+        front_face = (155, 160, 170)
+        right_face = (100, 105, 115)
+        wick_color = (170, 175, 185)
+
+        wick_x = cx + cw // 2
+        draw.line([(wick_x, top_y - wicks_top[i]), (wick_x, top_y)], fill=wick_color, width=3)
+        draw.line([(wick_x, bot_y), (wick_x, bot_y + wicks_bot[i])], fill=wick_color, width=3)
+
+        draw.rectangle([cx, top_y, cx + cw, bot_y], fill=front_face)
+
+        draw.polygon([
+            (cx, top_y),
+            (cx + depth, top_y - depth),
+            (cx + cw + depth, top_y - depth),
+            (cx + cw, top_y),
+        ], fill=top_face)
+
+        draw.polygon([
+            (cx + cw, top_y),
+            (cx + cw + depth, top_y - depth),
+            (cx + cw + depth, bot_y - depth),
+            (cx + cw, bot_y),
+        ], fill=right_face)
+
+        draw.line([(cx, top_y), (cx + cw, top_y)], fill=(220, 225, 235), width=2)
+
+
+def _generate_card(coin, direction, leverage, entry_price, close_price, pnl, pnl_pct, margin, is_open=False):
+    profit = pnl >= 0
+    sign = "+" if profit else ""
+
+    img = Image.new("RGB", (W, H), (0, 0, 0))
     draw = ImageDraw.Draw(img)
 
-    is_profit = pnl >= 0
-    accent = (0, 230, 118) if is_profit else (255, 68, 68)
-    accent_dark = (0, 100, 60) if is_profit else (150, 30, 30)
-    gray = (80, 90, 110)
-    white = (255, 255, 255)
-    light_gray = (160, 170, 190)
-    dark_bg = (20, 26, 40)
+    for y in range(H):
+        v = max(0, 18 - int(18 * y / H))
+        draw.line([(0, y), (W, y)], fill=(v, v, v + 5))
 
-    for i in range(H):
-        ratio = i / H
-        r = int(13 + ratio * 8)
-        g = int(17 + ratio * 5)
-        b = int(28 + ratio * 12)
-        draw.line([(0, i), (W, i)], fill=(r, g, b))
+    _draw_candles_3d(draw, profit)
 
-    for x in range(6):
-        draw.rectangle([(x, 0), (x, H)], fill=accent if x < 3 else accent_dark)
+    draw.text((60, 60), f"{coin}/USDT  Бессрочный", font=f(30, bold=True), fill=(230, 230, 230))
 
-    draw.rectangle([(0, 0), (W, 100)], fill=dark_bg)
-    draw.line([(0, 100), (W, 100)], fill=gray, width=1)
+    dir_label = "Лонг" if direction == "LONG" else "Шорт"
+    dir_color = (50, 205, 90) if direction == "LONG" else (215, 55, 55)
+    draw.text((60, 108), dir_label, font=f(26, bold=True), fill=dir_color)
+    sep_x = 60 + int(draw.textlength(dir_label, font=f(26, bold=True)))
+    draw.text((sep_x + 14, 108), f"|  {leverage}X", font=f(26), fill=(140, 140, 155))
 
-    font_big = get_font(42, bold=True)
-    font_med = get_font(24, bold=True)
-    font_small = get_font(18)
-    font_tiny = get_font(15)
+    pnl_pct_text = f"{sign}{pnl_pct:.2f}%"
+    pnl_color = (30, 215, 95) if profit else (215, 55, 55)
+    draw.text((60, 155), pnl_pct_text, font=f(115, bold=True), fill=pnl_color)
 
-    draw.text((30, 28), f"{coin}/USDT", font=font_big, fill=white)
+    draw.line([(60, 355), (450, 355)], fill=(40, 40, 40), width=1)
 
-    dir_color = (0, 200, 100) if direction == "LONG" else (255, 80, 80)
-    dir_text = "📈 LONG" if direction == "LONG" else "📉 SHORT"
-    draw.rounded_rectangle([(W-200, 25), (W-60, 70)], radius=8, fill=dir_color)
-    draw.text((W-192, 35), dir_text, font=font_small, fill=(0, 0, 0))
+    rows = [
+        ("Цена входа",    f"${entry_price:,.4f}"),
+        ("Последняя цена" if is_open else "Цена закрытия", f"${close_price:,.4f}"),
+        ("PnL",           f"{sign}${abs(pnl):.2f}"),
+        ("Маржа",         f"${margin:.2f}"),
+    ]
 
-    draw.rounded_rectangle([(W-50, 25), (W-10, 70)], radius=8, fill=gray)
-    draw.text((W-45, 35), f"x{leverage}", font=font_small, fill=white)
+    for i, (label, val) in enumerate(rows):
+        y = 370 + i * 34
+        draw.text((60,  y), label, font=f(22), fill=(130, 130, 145))
+        draw.text((270, y), val,   font=f(22, bold=True), fill=(210, 210, 220))
 
-    center_y = 160
-    pnl_sign = "+" if is_profit else ""
-    pnl_main = f"{pnl_sign}${abs(pnl):.2f}"
-    pnl_pct_text = f"{pnl_sign}{pnl_pct:.2f}%"
+    draw.line([(0, H - 44), (W, H - 44)], fill=(25, 25, 25), width=1)
+    draw.text((60, H - 32), "FUTURES DEMO BOT", font=f(18), fill=(60, 60, 75))
 
-    font_pnl = get_font(72, bold=True)
-    font_pct = get_font(38, bold=True)
-
-    pnl_bbox = draw.textbbox((0, 0), pnl_main, font=font_pnl)
-    pnl_w = pnl_bbox[2] - pnl_bbox[0]
-    draw.text(((W - pnl_w) // 2, center_y), pnl_main, font=font_pnl, fill=accent)
-
-    pct_bbox = draw.textbbox((0, 0), pnl_pct_text, font=font_pct)
-    pct_w = pct_bbox[2] - pct_bbox[0]
-    draw.text(((W - pct_w) // 2, center_y + 85), pnl_pct_text, font=font_pct, fill=accent)
-
-    label = "ПРИБЫЛЬ" if is_profit else "УБЫТОК"
-    label_font = get_font(16)
-    label_bbox = draw.textbbox((0, 0), label, font=label_font)
-    label_w = label_bbox[2] - label_bbox[0]
-    draw.text(((W - label_w) // 2, center_y + 135), label, font=label_font, fill=light_gray)
-
-    draw.line([(40, 310), (W-40, 310)], fill=gray, width=1)
-
-    details_y = 330
-    font_tiny = get_font(15)
-
-    def draw_detail(x, y, label, value):
-        draw.text((x, y), label, font=font_tiny, fill=gray)
-        draw.text((x, y + 22), value, font=font_small, fill=light_gray)
-
-    draw_detail(50, details_y, "ЦЕНА ВХОДА", f"${entry_price:,.4f}")
-    draw_detail(270, details_y, "ЦЕНА ВЫХОДА", f"${close_price:,.4f}")
-    draw_detail(490, details_y, "МАРЖА", f"${margin:.2f}")
-    draw_detail(630, details_y, "РАЗМЕР", f"${margin * leverage:.2f}")
-
-    draw.rectangle([(0, H-35), (W, H)], fill=dark_bg)
-    brand_font = get_font(14)
-    draw.text((30, H-24), "🚀 FUTURES DEMO BOT", font=brand_font, fill=gray)
-    draw.text((W-200, H-24), "💎 Игровой режим", font=brand_font, fill=gray)
-
-    bar_y = 292
-    bar_h = 8
-    draw.rounded_rectangle([(40, bar_y), (W-40, bar_y+bar_h)], radius=4, fill=(40, 50, 65))
-    fill_ratio = min(abs(pnl_pct) / 200, 1.0)
-    fill_w = int((W - 80) * fill_ratio)
-    if fill_w > 4:
-        draw.rounded_rectangle([(40, bar_y), (40+fill_w, bar_y+bar_h)], radius=4, fill=accent)
+    tag = "В ПОЗИЦИИ" if is_open else "ЗАКРЫТО"
+    tag_color = (60, 160, 255) if is_open else ((30, 200, 80) if profit else (200, 55, 55))
+    tag_w = int(draw.textlength(tag, font=f(18, bold=True)))
+    draw.text((W - tag_w - 50, H - 32), tag, font=f(18, bold=True), fill=tag_color)
 
     buf = io.BytesIO()
-    img.save(buf, format="PNG", optimize=True)
-    buf.seek(0)
-    return buf.read()
+    img.save(buf, format="PNG")
+    return buf.getvalue()
 
-async def generate_position_pnl_image(coin, direction, leverage, entry_price,
-                                       current_price, pnl, pnl_pct, margin):
-    return await generate_pnl_image(coin, direction, leverage, entry_price,
-                                     current_price, pnl, pnl_pct, margin) 
+
+async def generate_pnl_image(coin, direction, leverage, entry_price, close_price, pnl, pnl_pct, margin):
+    return await asyncio.get_event_loop().run_in_executor(
+        None, _generate_card, coin, direction, leverage, entry_price, close_price, pnl, pnl_pct, margin, False
+    )
+
+async def generate_position_pnl_image(coin, direction, leverage, entry_price, current_price, pnl, pnl_pct, margin):
+    return await asyncio.get_event_loop().run_in_executor(
+        None, _generate_card, coin, direction, leverage, entry_price, current_price, pnl, pnl_pct, margin, True
+    )
