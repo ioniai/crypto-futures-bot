@@ -1,8 +1,6 @@
 import asyncio
 import io
 import os
-import math
-import random
 import urllib.request
 from PIL import Image, ImageDraw, ImageFont
 import aiohttp
@@ -25,17 +23,6 @@ TIMEFRAMES = {
     "1M":  {"label": "1мес", "limit": 24,  "cg_days": 365},
 }
 
-COINGECKO_IDS = {
-    "BTC": "bitcoin",
-    "ETH": "ethereum",
-    "SOL": "solana",
-    "BNB": "binancecoin",
-    "XRP": "ripple",
-    "DOGE": "dogecoin",
-    "ADA": "cardano",
-    "AVAX": "avalanche-2",
-}
-
 BINANCE_SYMBOLS = {
     "BTC": "BTCUSDT",
     "ETH": "ETHUSDT",
@@ -45,6 +32,17 @@ BINANCE_SYMBOLS = {
     "DOGE": "DOGEUSDT",
     "ADA": "ADAUSDT",
     "AVAX": "AVAXUSDT",
+}
+
+COINBASE_SYMBOLS = {
+    "BTC": "BTC-USD",
+    "ETH": "ETH-USD",
+    "SOL": "SOL-USD",
+    "BNB": "BNB-USD",
+    "XRP": "XRP-USD",
+    "DOGE": "DOGE-USD",
+    "ADA": "ADA-USD",
+    "AVAX": "AVAX-USD",
 }
 
 def _ensure_fonts():
@@ -83,6 +81,67 @@ def f(size, bold=False):
     return ImageFont.load_default()
 
 
+async def fetch_candles_coinbase(coin: str, timeframe: str) -> list:
+    """Fetch candles from Coinbase Advanced API"""
+    symbol = COINBASE_SYMBOLS.get(coin.upper())
+    if not symbol:
+        return []
+
+    # Coinbase granularity in seconds
+    gran_map = {
+        "1m":  "ONE_MINUTE",
+        "15m": "FIFTEEN_MINUTE",
+        "30m": "THIRTY_MINUTE",
+        "1h":  "ONE_HOUR",
+        "4h":  "FOUR_HOUR",
+        "12h": "TWELVE_HOUR",
+        "1d":  "ONE_DAY",
+        "1w":  "ONE_DAY",
+        "1M":  "ONE_DAY",
+    }
+    granularity = gran_map.get(timeframe, "ONE_HOUR")
+    limit = TIMEFRAMES.get(timeframe, {}).get("limit", 60)
+
+    import time
+    end = int(time.time())
+    seconds_map = {
+        "ONE_MINUTE": 60,
+        "FIFTEEN_MINUTE": 900,
+        "THIRTY_MINUTE": 1800,
+        "ONE_HOUR": 3600,
+        "FOUR_HOUR": 14400,
+        "TWELVE_HOUR": 43200,
+        "ONE_DAY": 86400,
+    }
+    secs = seconds_map.get(granularity, 3600)
+    start = end - secs * limit
+
+    url = (
+        f"https://api.coinbase.com/api/v3/brokerage/market/candles"
+        f"?product_id={symbol}&start={start}&end={end}&granularity={granularity}&limit={limit}"
+    )
+
+    try:
+        async with aiohttp.ClientSession() as session:
+            async with session.get(url, timeout=aiohttp.ClientTimeout(total=15)) as resp:
+                data = await resp.json()
+                candles_raw = data.get("candles", [])
+                if not candles_raw:
+                    return []
+                candles = []
+                for c in reversed(candles_raw):
+                    candles.append({
+                        "open":  float(c["open"]),
+                        "high":  float(c["high"]),
+                        "low":   float(c["low"]),
+                        "close": float(c["close"]),
+                        "vol":   float(c["volume"]),
+                    })
+                return candles
+    except Exception as e:
+        return []
+
+
 async def fetch_candles_binance(coin: str, timeframe: str) -> list:
     symbol = BINANCE_SYMBOLS.get(coin.upper())
     if not symbol:
@@ -108,33 +167,13 @@ async def fetch_candles_binance(coin: str, timeframe: str) -> list:
         return []
 
 
-async def fetch_candles_coingecko(coin: str, timeframe: str) -> list:
-    cg_id = COINGECKO_IDS.get(coin.upper())
-    if not cg_id:
-        return []
-    days = TIMEFRAMES.get(timeframe, {}).get("cg_days", 1)
-    url = f"https://api.coingecko.com/api/v3/coins/{cg_id}/ohlc?vs_currency=usd&days={days}"
-    try:
-        async with aiohttp.ClientSession() as session:
-            async with session.get(url, timeout=aiohttp.ClientTimeout(total=15)) as resp:
-                data = await resp.json()
-                if not isinstance(data, list) or len(data) == 0:
-                    return []
-                limit = TIMEFRAMES.get(timeframe, {}).get("limit", 60)
-                return [{"open": float(c[1]), "high": float(c[2]),
-                         "low": float(c[3]), "close": float(c[4]), "vol": 0.0}
-                        for c in data[-limit:]]
-    except:
-        return []
-
-
 async def fetch_candles(coin: str, timeframe: str) -> list:
-    # Try Binance first
-    candles = await fetch_candles_binance(coin, timeframe)
+    # Try Coinbase first
+    candles = await fetch_candles_coinbase(coin, timeframe)
     if candles:
         return candles
-    # Fallback CoinGecko
-    candles = await fetch_candles_coingecko(coin, timeframe)
+    # Fallback Binance
+    candles = await fetch_candles_binance(coin, timeframe)
     return candles
 
 
@@ -142,7 +181,6 @@ def _draw_chart(coin: str, timeframe: str, candles: list) -> bytes:
     img = Image.new("RGB", (W, H), (18, 22, 30))
     draw = ImageDraw.Draw(img)
 
-    # Grid
     for y in range(CANDLE_AREA_Y, CANDLE_AREA_Y + CANDLE_AREA_H, 55):
         draw.line([(CANDLE_AREA_X, y), (CANDLE_AREA_X + CANDLE_AREA_W, y)],
                   fill=(35, 42, 55), width=1)
@@ -160,7 +198,6 @@ def _draw_chart(coin: str, timeframe: str, candles: list) -> bytes:
         ratio = (p_max - price) / p_range
         return int(CANDLE_AREA_Y + ratio * CANDLE_AREA_H)
 
-    # Price labels
     for i in range(6):
         price = p_min + (p_range * i / 5)
         y = price_to_y(price)
@@ -171,7 +208,6 @@ def _draw_chart(coin: str, timeframe: str, candles: list) -> bytes:
     n = len(candles)
     cw = max(2, CANDLE_AREA_W // n - 2)
 
-    # Candles
     for i, c in enumerate(candles):
         x = CANDLE_AREA_X + int(i * CANDLE_AREA_W / n)
         cx = x + cw // 2
@@ -188,7 +224,6 @@ def _draw_chart(coin: str, timeframe: str, candles: list) -> bytes:
             bot_y = top_y + 1
         draw.rectangle([x, top_y, x + cw, bot_y], fill=color)
 
-    # Current price line
     last_price = candles[-1]["close"]
     cur_y = price_to_y(last_price)
     draw.line([(CANDLE_AREA_X, cur_y), (CANDLE_AREA_X + CANDLE_AREA_W, cur_y)],
@@ -201,13 +236,11 @@ def _draw_chart(coin: str, timeframe: str, candles: list) -> bytes:
     draw.text((CANDLE_AREA_X + CANDLE_AREA_W + 6, cur_y - 8),
               price_label, font=f(16, bold=True), fill=(0, 0, 0))
 
-    # Header
     tf_label = TIMEFRAMES.get(timeframe, {}).get("label", timeframe)
     draw.text((CANDLE_AREA_X, 18),
               f"{coin.upper()}/USDT  —  {tf_label}  —  FUTURES DEMO BOT",
               font=f(22, bold=True), fill=(200, 210, 225))
 
-    # Change %
     first_price = candles[0]["open"]
     change_pct = (last_price - first_price) / first_price * 100
     change_sign = "+" if change_pct >= 0 else ""
@@ -227,4 +260,4 @@ async def generate_chart(coin: str, timeframe: str) -> bytes:
         return b""
     return await asyncio.get_event_loop().run_in_executor(
         None, _draw_chart, coin, timeframe, candles
-    ) 
+    )
