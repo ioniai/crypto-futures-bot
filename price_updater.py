@@ -183,4 +183,4 @@ async def send_liquidation_warning(bot, pos_id, user_id, chat_id, coin,
     try:
         await bot.send_message(chat_id, text, parse_mode="HTML", reply_markup=kb)
     except Exception as e:
-        logger.error(f"Warning notification error: {e}")
+        logger.error(f"Warning notification error: {e}") 
