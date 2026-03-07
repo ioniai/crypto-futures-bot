@@ -6,34 +6,43 @@ from PIL import Image, ImageDraw, ImageFont
 
 W, H = 1000, 520
 
-def _get_font_paths():
-    bold_path = "/tmp/font_bold.ttf"
-    reg_path = "/tmp/font_reg.ttf"
-    
-    if not os.path.exists(bold_path):
-        urllib.request.urlretrieve(
-            "https://github.com/google/fonts/raw/main/ofl/notosans/NotoSans-Bold.ttf",
-            bold_path
-        )
-    if not os.path.exists(reg_path):
-        urllib.request.urlretrieve(
-            "https://github.com/google/fonts/raw/main/ofl/notosans/NotoSans-Regular.ttf",
-            reg_path
-        )
-    return bold_path, reg_path
+def _ensure_fonts():
+    bold = "/tmp/nb.ttf"
+    reg  = "/tmp/nr.ttf"
+    urls = {
+        bold: "https://raw.githubusercontent.com/googlefonts/noto-fonts/main/hinted/ttf/NotoSans/NotoSans-Bold.ttf",
+        reg:  "https://raw.githubusercontent.com/googlefonts/noto-fonts/main/hinted/ttf/NotoSans/NotoSans-Regular.ttf",
+    }
+    for path, url in urls.items():
+        if not os.path.exists(path):
+            try:
+                urllib.request.urlretrieve(url, path)
+            except:
+                pass
+    return bold, reg
 
-try:
-    _BOLD, _REG = _get_font_paths()
-except:
-    _BOLD, _REG = None, None
+_BOLD, _REG = _ensure_fonts()
 
 def f(size, bold=False):
     path = _BOLD if bold else _REG
-    if path and os.path.exists(path):
+    if os.path.exists(path):
         try:
             return ImageFont.truetype(path, size)
         except:
             pass
+    for fp in [
+        "/usr/share/fonts/truetype/ubuntu/Ubuntu-B.ttf",
+        "/usr/share/fonts/truetype/ubuntu/Ubuntu-R.ttf",
+        "/usr/share/fonts/truetype/freefont/FreeSansBold.ttf",
+        "/usr/share/fonts/truetype/freefont/FreeSans.ttf",
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+    ]:
+        if os.path.exists(fp):
+            try:
+                return ImageFont.truetype(fp, size)
+            except:
+                pass
     return ImageFont.load_default()
 
 
