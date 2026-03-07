@@ -14,7 +14,7 @@ from keyboards import (main_menu_kb, coins_kb, direction_kb, leverage_kb,
                        position_actions_kb, positions_list_kb, back_to_main_kb,
                        confirm_close_kb, admin_kb)
 from pnl_image import generate_pnl_image, generate_position_pnl_image
-from price_updater import calc_pnl
+from price_updater import calc_pnl, calc_pnl_pct
 
 logger = logging.getLogger(__name__)
 router = Router()
@@ -133,14 +133,14 @@ async def cb_leverage(call: CallbackQuery, state: FSMContext):
     liq_price = calc_liquidation_price(direction, price, leverage)
     liq_pct = abs((liq_price - price) / price) * 100
     await state.update_data(coin=coin, direction=direction, leverage=leverage,
-                             entry_price=price, chat_id=call.message.chat.id)
+                             chat_id=call.message.chat.id)
     await state.set_state(TradeState.waiting_amount)
     user = await get_user(call.from_user.id)
     balance = user["balance"] if user else 0
     text = (
         f"{info['emoji']} <b>{coin}</b> | {'📈' if direction == 'LONG' else '📉'} {direction} | ⚡️ x{leverage}\n\n"
-        f"💵 Цена входа: <b>${price:,.4f}</b>\n"
-        f"💀 Цена ликвидации: <b>${liq_price:,.4f}</b> ({liq_pct:.1f}% от входа)\n\n"
+        f"💵 Примерная цена входа: <b>${price:,.4f}</b>\n"
+        f"💀 Примерная ликвидация: <b>${liq_price:,.4f}</b> ({liq_pct:.1f}%)\n\n"
         f"💰 Твой баланс: <b>${balance:.2f}</b>\n\n"
         f"📝 <b>Введи сумму маржи (в $):</b>\n"
         f"<i>Например: 100 или 50.5</i>\n\n"
@@ -168,14 +168,16 @@ async def process_amount(message: Message, state: FSMContext):
     await state.update_data(amount=amount)
     await state.set_state(TradeState.waiting_tp)
     direction = data["direction"]
-    entry_price = data["entry_price"]
+    coin = data["coin"]
+    leverage = data["leverage"]
+    current_price = get_price(coin)
     if direction == "LONG":
-        tp_example = f"${entry_price * 1.05:,.4f}"
+        tp_example = f"${current_price * 1.05:,.4f}"
     else:
-        tp_example = f"${entry_price * 0.95:,.4f}"
+        tp_example = f"${current_price * 0.95:,.4f}"
     text = (
         f"✅ Маржа: <b>${amount:.2f}</b>\n"
-        f"📊 Размер позиции: <b>${amount * data['leverage']:.2f}</b>\n\n"
+        f"📊 Размер позиции: <b>${amount * leverage:.2f}</b>\n\n"
         f"🎯 <b>Введи тейк профит (цена):</b>\n"
         f"<i>Например: {tp_example}</i>\n\n"
         f"Или напиши <b>0</b> чтобы пропустить"
@@ -194,12 +196,13 @@ async def process_tp(message: Message, state: FSMContext):
     await state.update_data(take_profit=tp)
     await state.set_state(TradeState.waiting_sl)
     data = await state.get_data()
-    entry_price = data["entry_price"]
+    coin = data["coin"]
     direction = data["direction"]
+    current_price = get_price(coin)
     if direction == "LONG":
-        sl_example = f"${entry_price * 0.97:,.4f}"
+        sl_example = f"${current_price * 0.97:,.4f}"
     else:
-        sl_example = f"${entry_price * 1.03:,.4f}"
+        sl_example = f"${current_price * 1.03:,.4f}"
     text = (
         f"🛑 <b>Введи стоп лосс (цена):</b>\n"
         f"<i>Например: {sl_example}</i>\n\n"
@@ -221,7 +224,7 @@ async def process_sl(message: Message, state: FSMContext):
     coin = data["coin"]
     direction = data["direction"]
     leverage = data["leverage"]
-    entry_price = data.get("entry_price", get_price(coin))
+    entry_price = get_price(coin)  # ✅ Актуальная цена в момент открытия
     amount = data["amount"]
     take_profit = data.get("take_profit", 0)
     chat_id = data.get("chat_id", message.chat.id)
@@ -238,8 +241,8 @@ async def process_sl(message: Message, state: FSMContext):
         direction=direction,
         leverage=leverage,
         entry_price=entry_price,
-        amount=amount * leverage,
-        margin=amount,
+        amount=amount * leverage,  # размер позиции
+        margin=amount,             # маржа
         take_profit=take_profit,
         stop_loss=sl,
         liquidation_price=liq_price
@@ -286,9 +289,9 @@ async def cb_positions(call: CallbackQuery):
         current_price = prices.get(coin, 0)
         pnl = calc_pnl(pos["direction"], pos["entry_price"], current_price,
                         pos["amount"], pos["leverage"])
-        pnl_pct = (pnl / pos["margin"]) * 100
+        pnl_pct = calc_pnl_pct(pnl, pos["margin"])
         pnl_str = f"+${pnl:.2f}" if pnl >= 0 else f"-${abs(pnl):.2f}"
-        pnl_pct_str = f"+{pnl_pct:.1f}%" if pnl_pct >= 0 else f"{pnl_pct:.1f}%"
+        pnl_pct_str = f"+{pnl_pct:.2f}%" if pnl_pct >= 0 else f"{pnl_pct:.2f}%"
         emoji_pnl = "🟢" if pnl >= 0 else "🔴"
         info = COINS.get(coin, {})
         dir_icon = "📈" if pos["direction"] == "LONG" else "📉"
@@ -313,10 +316,10 @@ async def cb_pos_detail(call: CallbackQuery):
     current_price = get_price(coin)
     pnl = calc_pnl(pos["direction"], pos["entry_price"], current_price,
                     pos["amount"], pos["leverage"])
-    pnl_pct = (pnl / pos["margin"]) * 100
+    pnl_pct = calc_pnl_pct(pnl, pos["margin"])
     info = COINS.get(coin, {})
     pnl_str = f"+${pnl:.2f}" if pnl >= 0 else f"-${abs(pnl):.2f}"
-    pnl_pct_str = f"+{pnl_pct:.1f}%" if pnl_pct >= 0 else f"{pnl_pct:.1f}%"
+    pnl_pct_str = f"+{pnl_pct:.2f}%" if pnl_pct >= 0 else f"{pnl_pct:.2f}%"
     emoji_pnl = "🟢" if pnl >= 0 else "🔴"
     tp_str = f"${pos['take_profit']:,.4f}" if pos['take_profit'] > 0 else "❌"
     sl_str = f"${pos['stop_loss']:,.4f}" if pos['stop_loss'] > 0 else "❌"
@@ -352,7 +355,7 @@ async def cb_pnl(call: CallbackQuery):
     current_price = get_price(coin)
     pnl = calc_pnl(pos["direction"], pos["entry_price"], current_price,
                     pos["amount"], pos["leverage"])
-    pnl_pct = (pnl / pos["margin"]) * 100
+    pnl_pct = calc_pnl_pct(pnl, pos["margin"])
     try:
         img_bytes = await generate_position_pnl_image(
             coin, pos["direction"], pos["leverage"],
@@ -365,8 +368,7 @@ async def cb_pnl(call: CallbackQuery):
         )
         await call.message.answer_photo(
             photo=BufferedInputFile(img_bytes, filename="pnl.png"),
-            caption=caption,
-            parse_mode="HTML",
+            caption=caption, parse_mode="HTML",
             reply_markup=position_actions_kb(pos_id)
         )
     except Exception as e:
@@ -387,13 +389,13 @@ async def cb_close_pos(call: CallbackQuery):
     current_price = get_price(coin)
     pnl = calc_pnl(pos["direction"], pos["entry_price"], current_price,
                     pos["amount"], pos["leverage"])
-    pnl_pct = (pnl / pos["margin"]) * 100
+    pnl_pct = calc_pnl_pct(pnl, pos["margin"])
     pnl_str = f"+${pnl:.2f}" if pnl >= 0 else f"-${abs(pnl):.2f}"
     text = (
         f"❓ <b>Закрыть позицию #{pos_id}?</b>\n\n"
         f"🪙 {coin} | {pos['direction']} x{pos['leverage']}\n"
         f"💵 Текущая цена: <b>${current_price:,.4f}</b>\n"
-        f"📊 PnL при закрытии: <b>{pnl_str} ({pnl_pct:.1f}%)</b>\n\n"
+        f"📊 PnL при закрытии: <b>{pnl_str} ({pnl_pct:.2f}%)</b>\n\n"
         f"⚠️ Это действие нельзя отменить!"
     )
     await call.message.edit_text(text, parse_mode="HTML", reply_markup=confirm_close_kb(pos_id))
@@ -412,7 +414,7 @@ async def cb_confirm_close(call: CallbackQuery):
     current_price = get_price(coin)
     pnl = calc_pnl(pos["direction"], pos["entry_price"], current_price,
                     pos["amount"], pos["leverage"])
-    pnl_pct = (pnl / pos["margin"]) * 100
+    pnl_pct = calc_pnl_pct(pnl, pos["margin"])
     margin = pos["margin"]
     await close_position(pos_id, current_price, pnl, "closed")
     user = await get_user(call.from_user.id)
@@ -430,7 +432,7 @@ async def cb_confirm_close(call: CallbackQuery):
             f"🪙 {coin} {'📈' if pos['direction'] == 'LONG' else '📉'} x{pos['leverage']}\n"
             f"📥 Вход: <b>${pos['entry_price']:,.4f}</b>\n"
             f"📤 Выход: <b>${current_price:,.4f}</b>\n"
-            f"{'🟢' if pnl >= 0 else '🔴'} PnL: <b>{pnl_str} ({pnl_pct:.1f}%)</b>\n"
+            f"{'🟢' if pnl >= 0 else '🔴'} PnL: <b>{pnl_str} ({pnl_pct:.2f}%)</b>\n"
             f"💳 Новый баланс: <b>${new_balance:.2f}</b>"
         )
         await call.message.answer_photo(
@@ -535,7 +537,7 @@ async def cb_help(call: CallbackQuery):
     text = (
         "❓ <b>Как пользоваться ботом</b>\n\n"
         "🎮 Это <b>демо-торговля</b> на игровые деньги.\n"
-        "Реальные цены с Binance в реальном времени!\n\n"
+        "Реальные цены с CoinGecko в реальном времени!\n\n"
         "📖 <b>Основы:</b>\n"
         "• <b>LONG</b> — прибыль если цена растёт\n"
         "• <b>SHORT</b> — прибыль если цена падает\n"
@@ -655,4 +657,4 @@ async def admin_amount(message: Message, state: FSMContext):
         f"💵 Сумма: <b>{sign}${amount:.2f}</b>\n"
         f"💰 Новый баланс: <b>${user['balance']:.2f}</b>",
         parse_mode="HTML", reply_markup=admin_kb()
-    ) 
+    )
