@@ -590,8 +590,7 @@ async def cmd_stats(message: Message):
         wr = ((global_stats['total_wins'] or 0) / total * 100) if total > 0 else 0
         text += (
             f"👥 Участников: <b>{global_stats['total_users']}</b>\n"
-            f"📊 Сделок закрыто: <b>{global_stats['total_trades'] or 0}</b>\n"
-            f"✅ Винрейт: <b>{wr:.1f}%</b>\n"
+f"✅ Винрейт: <b>{wr:.1f}%</b>\n"
             f"💰 Суммарный PnL: <b>{'+'if (global_stats['total_pnl_sum'] or 0)>=0 else ''}${(global_stats['total_pnl_sum'] or 0):.2f}</b>\n\n"
         )
     text += "🎖 <b>Топ-10 трейдеров:</b>\n\n"
@@ -612,6 +611,61 @@ async def cmd_stats(message: Message):
             f"   📊 Сделок: <b>{trades}</b> (🟢{wins} / 🔴{losses})\n\n"
         )
     await message.answer(text, parse_mode="HTML", reply_markup=back_to_main_kb())
+
+@router.message(Command("fc"))
+async def cmd_fc(message: Message):
+    parts = message.text.strip().split()
+    coin = parts[1].upper() if len(parts) > 1 else "BTC"
+    tf   = parts[2].lower() if len(parts) > 2 else "1h"
+
+    if coin not in BINANCE_SYMBOLS:
+        await message.answer(
+            f"❌ Монета <b>{coin}</b> не найдена!\n"
+            f"Доступны: {', '.join(BINANCE_SYMBOLS.keys())}",
+            parse_mode="HTML"
+        )
+        return
+
+    if tf not in TIMEFRAMES:
+        await message.answer(
+            f"❌ Тайм-фрейм <b>{tf}</b> не найден!\n"
+            f"Доступны: 1m 15m 30m 1h 4h 12h 1d 1w 1M",
+            parse_mode="HTML"
+        )
+        return
+
+    msg = await message.answer("⏳ Загружаю график...")
+    img = await generate_chart(coin, tf)
+
+    if not img:
+        await msg.edit_text("❌ Не удалось загрузить данные. Попробуй позже.")
+        return
+
+    await msg.delete()
+    await message.answer_photo(
+        photo=BufferedInputFile(img, filename="chart.png"),
+        caption=f"📊 <b>{coin}/USDT</b> — {TIMEFRAMES[tf]['label']}",
+        parse_mode="HTML",
+        reply_markup=chart_tf_kb(coin, tf)
+    )
+
+@router.callback_query(F.data.startswith("chart:"))
+async def cb_chart(call: CallbackQuery):
+    _, coin, tf = call.data.split(":")
+    await call.answer("⏳ Загружаю...")
+
+    img = await generate_chart(coin, tf)
+    if not img:
+        await call.answer("❌ Ошибка загрузки данных", show_alert=True)
+        return
+
+    await call.message.delete()
+    await call.message.answer_photo(
+        photo=BufferedInputFile(img, filename="chart.png"),
+        caption=f"📊 <b>{coin}/USDT</b> — {TIMEFRAMES[tf]['label']}",
+        parse_mode="HTML",
+        reply_markup=chart_tf_kb(coin, tf)
+    )
 
 @router.message(Command("admin"))
 async def cmd_admin(message: Message):
